@@ -1,6 +1,6 @@
 /*!
  * Tableprovider to use iceberg table with datafusion.
-*/
+ */
 
 mod dv_exec;
 
@@ -692,6 +692,7 @@ async fn table_scan(
             pruning_predicate.prune(&PruneDataFiles::new(&schema, &arrow_schema, &data_files))?;
 
         let mut statistics = statistics_from_datafiles(&schema, &data_files);
+        align_statistics_types(&mut statistics, &arrow_schema);
         // Add placeholder statistics for partition/metadata columns
         // This prevents index out of bounds when projecting statistics
         for _ in &table_partition_cols {
@@ -719,6 +720,7 @@ async fn table_scan(
             .map_err(DataFusionIcebergError::from)?;
 
         let mut statistics = statistics_from_datafiles(&schema, &data_files);
+        align_statistics_types(&mut statistics, &arrow_schema);
         // Add placeholder statistics for partition/metadata columns
         // This prevents index out of bounds when projecting statistics
         for _ in &table_partition_cols {
@@ -3582,5 +3584,27 @@ mod tests {
             fake_object_store_url("s3://a/table-2Fpath"),
             fake_object_store_url("s3://a/table/path"),
         );
+    }
+}
+
+// Bounds are built as Utf8 for strings, while the scan schema may use Utf8View/LargeUtf8 instead.
+fn align_statistics_types(statistics: &mut Statistics, schema: &ArrowSchema) {
+    use datafusion::common::stats::Precision;
+    for (stats, field) in statistics.column_statistics.iter_mut().zip(schema.fields()) {
+        for value in [&mut stats.min_value, &mut stats.max_value] {
+            let cast = match &*value {
+                Precision::Exact(v) | Precision::Inexact(v)
+                    if &v.data_type() != field.data_type() =>
+                {
+                    v.cast_to(field.data_type()).ok()
+                }
+                _ => continue,
+            };
+            *value = match (cast, &*value) {
+                (Some(v), Precision::Exact(_)) => Precision::Exact(v),
+                (Some(v), _) => Precision::Inexact(v),
+                (None, _) => Precision::Absent,
+            };
+        }
     }
 }
