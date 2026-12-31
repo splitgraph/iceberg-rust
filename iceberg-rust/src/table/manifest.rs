@@ -172,6 +172,9 @@ pub(crate) struct FilteredManifestStats {
     pub removed_file_size_bytes: i64,
     pub removed_delete_files: i32,
     pub removed_equality_deletes: i64,
+    /// Of the removed delete files, the position delete files, and their rows.
+    pub removed_position_delete_files: i32,
+    pub removed_position_deletes: i64,
 }
 
 impl FilteredManifestStats {
@@ -181,6 +184,8 @@ impl FilteredManifestStats {
         self.removed_data_files += stats.removed_data_files;
         self.removed_delete_files += stats.removed_delete_files;
         self.removed_equality_deletes += stats.removed_equality_deletes;
+        self.removed_position_delete_files += stats.removed_position_delete_files;
+        self.removed_position_deletes += stats.removed_position_deletes;
     }
 }
 
@@ -570,9 +575,9 @@ impl<'schema, 'metadata> ManifestWriter<'schema, 'metadata> {
                         filtered_stats.removed_equality_deletes += entry.data_file().record_count();
                     }
                     Content::PositionDeletes => {
-                        return Err(Error::InvalidFormat(
-                            "overwrite cannot remove position delete files".to_string(),
-                        ));
+                        filtered_stats.removed_delete_files += 1;
+                        filtered_stats.removed_position_delete_files += 1;
+                        filtered_stats.removed_position_deletes += entry.data_file().record_count();
                     }
                 }
                 *entry.status_mut() = Status::Deleted;

@@ -1242,10 +1242,19 @@ pub(crate) fn update_snapshot_summary_by_filtered_stats(
         stats.removed_delete_files.into(),
         true,
     );
-    // Only equality delete files can be removed, so the counts coincide.
     subtract_from_summary(
         "removed-equality-delete-files",
-        stats.removed_delete_files.into(),
+        (stats.removed_delete_files - stats.removed_position_delete_files).into(),
+        true,
+    );
+    subtract_from_summary(
+        "removed-position-delete-files",
+        stats.removed_position_delete_files.into(),
+        true,
+    );
+    subtract_from_summary(
+        "removed-position-deletes",
+        stats.removed_position_deletes,
         true,
     );
     subtract_from_summary(
@@ -3177,7 +3186,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn overwrite_rejects_delete_manifests() {
+    async fn overwrite_removes_position_delete_files() {
         let mut metadata = sample_metadata(&[], None, &[]);
         let store = Arc::new(InMemory::new());
         let delete_path = "s3://tests/table/data/position-delete.parquet";
@@ -3205,7 +3214,7 @@ mod tests {
                     .filter(|manifest| manifest.content == ManifestListContent::Deletes)
             })
             .unwrap();
-        let error = Operation::Overwrite {
+        let (_, updates) = Operation::Overwrite {
             branch: None,
             data_files: Vec::new(),
             files_to_overwrite: HashMap::from([(
@@ -3216,10 +3225,19 @@ mod tests {
         }
         .execute(&metadata, store)
         .await
-        .unwrap_err();
-        assert!(
-            matches!(error, Error::InvalidFormat(message) if message.contains("position delete"))
-        );
+        .unwrap();
+        crate::catalog::commit::apply_table_updates(&mut metadata, updates).unwrap();
+        let summary = &metadata
+            .current_snapshot(None)
+            .unwrap()
+            .unwrap()
+            .summary()
+            .other;
+        assert_eq!(summary["total-delete-files"], "0");
+        assert_eq!(summary["removed-delete-files"], "1");
+        assert_eq!(summary["removed-position-delete-files"], "1");
+        assert_eq!(summary["removed-position-deletes"], "1");
+        assert!(!summary.contains_key("removed-equality-delete-files"));
     }
 
     #[tokio::test]
