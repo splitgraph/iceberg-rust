@@ -454,8 +454,14 @@ async fn exposes_row_positions_for_position_deletes() {
     assert_eq!(all.iter().map(|b| b.num_rows()).sum::<usize>(), 4);
 
     // A delete file from the writer, for both files at once, also with a position that was deleted
-    let paths: Vec<String> = entries.iter().map(|(_, e)| e.data_file().file_path().clone()).collect();
-    let small = entries.iter().find(|(_, e)| e.data_file().record_count() == &2).unwrap();
+    let paths: Vec<String> = entries
+        .iter()
+        .map(|(_, e)| e.data_file().file_path().clone())
+        .collect();
+    let small = entries
+        .iter()
+        .find(|(_, e)| e.data_file().record_count() == &2)
+        .unwrap();
     let written = iceberg_rust::arrow::write::write_position_deletes_parquet(
         &table,
         small.1.data_file().partition().clone(),
@@ -489,5 +495,18 @@ async fn exposes_row_positions_for_position_deletes() {
             "+----+----------------+",
         ],
         &rest
+    );
+
+    // A count reads no column, yet has to respect the deletes
+    let count = run_query("SELECT count(*) FROM warehouse.test.items", &ctx).await;
+    assert_batches_eq!(
+        [
+            "+----------+",
+            "| count(*) |",
+            "+----------+",
+            "| 2        |",
+            "+----------+"
+        ],
+        &count
     );
 }
