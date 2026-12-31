@@ -450,6 +450,44 @@ async fn exposes_row_positions_for_position_deletes() {
         ],
         &after
     );
-    let all = positions(table, "").await;
+    let all = positions(table.clone(), "").await;
     assert_eq!(all.iter().map(|b| b.num_rows()).sum::<usize>(), 4);
+
+    // A delete file from the writer, for both files at once, also with a position that was deleted
+    let paths: Vec<String> = entries.iter().map(|(_, e)| e.data_file().file_path().clone()).collect();
+    let small = entries.iter().find(|(_, e)| e.data_file().record_count() == &2).unwrap();
+    let written = iceberg_rust::arrow::write::write_position_deletes_parquet(
+        &table,
+        small.1.data_file().partition().clone(),
+        vec![
+            (small.1.data_file().file_path().clone(), 0),
+            (entry.data_file().file_path().clone(), 1),
+            (entry.data_file().file_path().clone(), 2),
+            (entry.data_file().file_path().clone(), 2),
+        ],
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert_eq!(written.content(), &Content::PositionDeletes);
+    assert_eq!(*written.record_count(), 3);
+    assert!(paths.contains(entry.data_file().file_path()));
+    table
+        .new_transaction(None)
+        .append_delete(vec![written])
+        .commit()
+        .await
+        .unwrap();
+    let rest = positions(table, "").await;
+    assert_batches_eq!(
+        [
+            "+----+----------------+",
+            "| id | __row_position |",
+            "+----+----------------+",
+            "| 10 | 0              |",
+            "| 21 | 1              |",
+            "+----+----------------+",
+        ],
+        &rest
+    );
 }
