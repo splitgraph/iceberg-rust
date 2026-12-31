@@ -3186,6 +3186,43 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn appended_entries_carry_their_snapshot_id() {
+        let mut metadata = sample_metadata(&[], None, &[]);
+        let store = Arc::new(InMemory::new());
+        let append = Operation::Append {
+            branch: None,
+            data_files: vec![data_file("s3://tests/table/data/a.parquet", 1)],
+            delete_files: vec![position_delete_file("s3://tests/table/data/d.parquet", 1)],
+            additional_summary: None,
+        };
+        let (_, updates) = append.execute(&metadata, store.clone()).await.unwrap();
+        crate::catalog::commit::apply_table_updates(&mut metadata, updates).unwrap();
+        let snapshot = metadata.current_snapshot(None).unwrap().unwrap();
+        let manifest_list = store
+            .get(&strip_prefix(snapshot.manifest_list()).into())
+            .await
+            .unwrap()
+            .bytes()
+            .await
+            .unwrap();
+        let mut entries = 0;
+        for manifest in ManifestListReader::new(&manifest_list[..], &metadata).unwrap() {
+            let bytes = store
+                .get(&strip_prefix(&manifest.unwrap().manifest_path).into())
+                .await
+                .unwrap()
+                .bytes()
+                .await
+                .unwrap();
+            for entry in ManifestReader::new(&bytes[..]).unwrap() {
+                assert_eq!(*entry.unwrap().snapshot_id(), Some(*snapshot.snapshot_id()));
+                entries += 1;
+            }
+        }
+        assert_eq!(entries, 2);
+    }
+
+    #[tokio::test]
     async fn overwrite_removes_position_delete_files() {
         let mut metadata = sample_metadata(&[], None, &[]);
         let store = Arc::new(InMemory::new());
